@@ -1,12 +1,12 @@
 # Supply-chain hardening for studyops fork.
 #
 # 目的:
-#   - 公開から 7 日未満のパッケージバージョンを resolve しない (クールダウン)
+#   - 公開から 4 日未満のパッケージバージョンを resolve しない (クールダウン)
 #   - レジストリを PyPI のみに固定する (typosquatting / mirror 取替防止)
 #
 # 背景:
 #   2026 年 3 月の axios / LiteLLM サプライチェーン攻撃はいずれも数時間で検知・削除されている。
-#   7 日のクールダウンを置くことで、悪意ある publish が PyPI から retract される時間を確保する。
+#   クールダウンを置くことで、悪意ある publish が PyPI から retract される時間を確保する。
 #   studyops 本体 (ktsuchida11/studyops) の uv.toml と同方針。
 #
 # 効果範囲:
@@ -16,7 +16,8 @@
 # 緊急バイパス:
 #   uv add <pkg> --exclude-newer "0 days"
 
-exclude-newer = "7 days"
+# 2026-11-06 に 7 日 → 4 日（mra_seminar_ops 本体の uv.toml・.npmrc・dependabot.yml と同じ日数にそろえる）
+exclude-newer = "4 days"
 
 [[index]]
 url = "https://pypi.org/simple"
