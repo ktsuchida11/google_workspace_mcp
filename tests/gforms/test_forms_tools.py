@@ -617,3 +617,104 @@ async def test_list_form_responses_structured_pagination_token_propagated():
         page_token="PAGE_TOKEN_1",
     )
     assert result["next_page_token"] == "PAGE_TOKEN_2"
+
+
+# --- mra_seminar_ops fork: フォームの権限 -------------------------------------------
+
+from gforms.forms_tools import add_form_permission, get_form_permissions_structured  # noqa: E402
+
+_RAW_PERMISSIONS = {
+    "permissions": [
+        {
+            "id": "p_owner",
+            "type": "user",
+            "role": "owner",
+            "emailAddress": "owner@example.com",
+            "displayName": "Owner Name",
+        },
+        {"id": "p_dom", "type": "domain", "role": "writer", "domain": "example.com"},
+        {"id": "p_any", "type": "anyone", "role": "reader", "view": "published"},
+    ]
+}
+
+
+@pytest.mark.asyncio
+async def test_get_form_permissions_structured_drops_personal_fields():
+    mock_service = Mock()
+    mock_service.permissions().list().execute.return_value = _RAW_PERMISSIONS
+    impl = get_form_permissions_structured.__wrapped__.__wrapped__
+    result = await impl(service=mock_service, user_google_email="c@example.com", form_id="f1")
+    assert result["form_id"] == "f1"
+    assert result["permissions"][0] == {
+        "type": "user",
+        "role": "owner",
+        "domain": None,
+        "view": None,
+        "allow_file_discovery": None,
+    }
+    assert result["permissions"][2]["view"] == "published"
+    assert "owner@example.com" not in repr(result)
+    assert "Owner Name" not in repr(result)
+
+
+@pytest.mark.asyncio
+async def test_add_form_permission_creates_anyone_published_responder():
+    mock_service = Mock()
+    mock_service.permissions().list().execute.side_effect = [
+        {"permissions": [_RAW_PERMISSIONS["permissions"][0]]},
+        _RAW_PERMISSIONS,
+    ]
+    impl = add_form_permission.__wrapped__.__wrapped__
+    result = await impl(
+        service=mock_service,
+        user_google_email="c@example.com",
+        form_id="f1",
+        permission_type="anyone",
+        role="reader",
+        view="published",
+    )
+    assert result["created"] is True
+    mock_service.permissions().create.assert_called_with(
+        fileId="f1",
+        body={"type": "anyone", "role": "reader", "view": "published"},
+        supportsAllDrives=True,
+        fields="id",
+    )
+
+
+@pytest.mark.asyncio
+async def test_add_form_permission_skips_when_identical_exists():
+    mock_service = Mock()
+    mock_service.permissions().list().execute.return_value = _RAW_PERMISSIONS
+    mock_service.permissions().create.reset_mock()
+    impl = add_form_permission.__wrapped__.__wrapped__
+    result = await impl(
+        service=mock_service,
+        user_google_email="c@example.com",
+        form_id="f1",
+        permission_type="domain",
+        role="writer",
+        domain="example.com",
+    )
+    assert result["created"] is False
+    mock_service.permissions().create.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"permission_type": "user", "role": "reader"},
+        {"permission_type": "anyone", "role": "owner"},
+        {"permission_type": "domain", "role": "writer"},
+        {"permission_type": "anyone", "role": "reader", "domain": "example.com"},
+        {"permission_type": "anyone", "role": "writer", "view": "published"},
+        {"permission_type": "anyone", "role": "reader", "view": "other"},
+    ],
+)
+async def test_add_form_permission_rejects_unsafe_input(kwargs):
+    mock_service = Mock()
+    impl = add_form_permission.__wrapped__.__wrapped__
+    with pytest.raises(ValueError):
+        await impl(service=mock_service, user_google_email="c@example.com", form_id="f1", **kwargs)
+    mock_service.permissions().create.assert_not_called()

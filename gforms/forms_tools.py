@@ -343,6 +343,137 @@ async def set_publish_settings(
     return confirmation_message
 
 
+# --- mra_seminar_ops fork: フォームの回答者・編集者の権限（Drive permissions） -------------
+#
+# Forms API には回答者の範囲（「リンクを知っている全員」/「組織内のみ」）を設定する口が無く、
+# Drive API の permissions で管理する（回答者は ``view="published"`` の permission）。
+# 個人宛の permission の email / 表示名は返さない・作らない（PII を MCP の応答に載せない）。
+
+_FORM_PERMISSION_FIELDS = "permissions(id, type, role, domain, view, allowFileDiscovery)"
+_ALLOWED_PERMISSION_TYPES = {"anyone", "domain"}
+_ALLOWED_PERMISSION_ROLES = {"reader", "writer"}
+_ALLOWED_PERMISSION_VIEWS = {"published"}
+
+
+def _serialize_permission(perm: Dict[str, Any]) -> Dict[str, Any]:
+    """1 件の permission を、個人を特定しない形にする（email / 表示名は落とす）。"""
+    return {
+        "type": perm.get("type", ""),
+        "role": perm.get("role", ""),
+        "domain": perm.get("domain"),
+        "view": perm.get("view"),
+        "allow_file_discovery": perm.get("allowFileDiscovery"),
+    }
+
+
+async def _list_form_permissions(drive_service, form_id: str) -> List[Dict[str, Any]]:
+    result = await asyncio.to_thread(
+        drive_service.permissions()
+        .list(fileId=form_id, fields=_FORM_PERMISSION_FIELDS, supportsAllDrives=True)
+        .execute
+    )
+    return [_serialize_permission(p) for p in result.get("permissions", []) or []]
+
+
+@server.tool()
+@handle_http_errors(
+    "get_form_permissions_structured", is_read_only=True, service_type="drive"
+)
+@require_google_service("drive", "drive_read")
+async def get_form_permissions_structured(
+    service,
+    user_google_email: str,
+    form_id: str,
+) -> Dict[str, Any]:
+    """Get the sharing permissions of a form (responders and editors) as structured data.
+
+    Responders are permissions with ``view == "published"``; the rest are
+    collaborators (owner / editors / viewers of the form itself). Email
+    addresses and display names are never returned.
+
+    Args:
+        user_google_email (str): The user's Google email address. Required.
+        form_id (str): The ID of the form (same as its Drive file ID).
+
+    Returns:
+        dict: ``{"form_id", "permissions": [{"type", "role", "domain", "view",
+        "allow_file_discovery"}]}``.
+    """
+    logger.info(f"[get_form_permissions_structured] Invoked. Form ID: {form_id}")
+    permissions = await _list_form_permissions(service, form_id)
+    return {"form_id": form_id, "permissions": permissions}
+
+
+@server.tool()
+@handle_http_errors("add_form_permission", service_type="drive")
+@require_google_service("drive", "drive_file")
+async def add_form_permission(
+    service,
+    user_google_email: str,
+    form_id: str,
+    permission_type: str,
+    role: str,
+    domain: Optional[str] = None,
+    view: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Add one non-personal permission to a form, unless an identical one exists.
+
+    Only ``anyone`` / ``domain`` permissions can be added (never a person's email,
+    so no notification mail is sent). Typical uses:
+
+    - responders = anyone with the link: ``permission_type="anyone", role="reader", view="published"``
+    - editors = everyone in the organization: ``permission_type="domain", role="writer", domain="example.com"``
+
+    Args:
+        user_google_email (str): The user's Google email address. Required.
+        form_id (str): The ID of the form (same as its Drive file ID).
+        permission_type (str): ``"anyone"`` or ``"domain"``.
+        role (str): ``"reader"`` or ``"writer"``.
+        domain (Optional[str]): Required when ``permission_type == "domain"``.
+        view (Optional[str]): ``"published"`` for responder access, else omitted.
+
+    Returns:
+        dict: ``{"form_id", "created": bool, "permissions": [...]}`` — the
+        permissions after the change (same shape as ``get_form_permissions_structured``).
+    """
+    if permission_type not in _ALLOWED_PERMISSION_TYPES:
+        raise ValueError(f"permission_type must be one of {sorted(_ALLOWED_PERMISSION_TYPES)}")
+    if role not in _ALLOWED_PERMISSION_ROLES:
+        raise ValueError(f"role must be one of {sorted(_ALLOWED_PERMISSION_ROLES)}")
+    if view is not None and view not in _ALLOWED_PERMISSION_VIEWS:
+        raise ValueError(f"view must be one of {sorted(_ALLOWED_PERMISSION_VIEWS)}")
+    if permission_type == "domain" and not domain:
+        raise ValueError("domain is required when permission_type is 'domain'")
+    if permission_type == "anyone" and domain:
+        raise ValueError("domain must be empty when permission_type is 'anyone'")
+    if view == "published" and role != "reader":
+        raise ValueError("responder access (view='published') must use role 'reader'")
+
+    logger.info(
+        f"[add_form_permission] Invoked. Form ID: {form_id}, type={permission_type}, role={role}, view={view}"
+    )
+    wanted = {"type": permission_type, "role": role, "domain": domain, "view": view}
+    existing = await _list_form_permissions(service, form_id)
+    if any(
+        {k: p.get(k) for k in ("type", "role", "domain", "view")} == wanted
+        for p in existing
+    ):
+        return {"form_id": form_id, "created": False, "permissions": existing}
+
+    body: Dict[str, Any] = {"type": permission_type, "role": role}
+    if domain:
+        body["domain"] = domain
+    if view:
+        body["view"] = view
+    await asyncio.to_thread(
+        service.permissions()
+        .create(fileId=form_id, body=body, supportsAllDrives=True, fields="id")
+        .execute
+    )
+    permissions = await _list_form_permissions(service, form_id)
+    return {"form_id": form_id, "created": True, "permissions": permissions}
+
+
 @server.tool()
 @handle_http_errors("get_form_response", is_read_only=True, service_type="forms")
 @require_google_service("forms", "forms")
