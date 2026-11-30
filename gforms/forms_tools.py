@@ -465,6 +465,9 @@ async def add_form_permission(
         body["domain"] = domain
     if view:
         body["view"] = view
+    if permission_type == "anyone":
+        # 「リンクを知っている全員」。検索で見つかる公開（allowFileDiscovery=True）にはしない
+        body["allowFileDiscovery"] = False
     await asyncio.to_thread(
         service.permissions()
         .create(fileId=form_id, body=body, supportsAllDrives=True, fields="id")

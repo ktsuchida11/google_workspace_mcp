@@ -676,7 +676,12 @@ async def test_add_form_permission_creates_anyone_published_responder():
     assert result["created"] is True
     mock_service.permissions().create.assert_called_with(
         fileId="f1",
-        body={"type": "anyone", "role": "reader", "view": "published"},
+        body={
+            "type": "anyone",
+            "role": "reader",
+            "view": "published",
+            "allowFileDiscovery": False,
+        },
         supportsAllDrives=True,
         fields="id",
     )
