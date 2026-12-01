@@ -369,7 +369,13 @@ def _serialize_permission(perm: Dict[str, Any]) -> Dict[str, Any]:
 async def _list_form_permissions(drive_service, form_id: str) -> List[Dict[str, Any]]:
     result = await asyncio.to_thread(
         drive_service.permissions()
-        .list(fileId=form_id, fields=_FORM_PERMISSION_FIELDS, supportsAllDrives=True)
+        .list(
+            fileId=form_id,
+            fields=_FORM_PERMISSION_FIELDS,
+            supportsAllDrives=True,
+            # 回答者（view=published）の permission は、これを付けないと返らない
+            includePermissionsForView="published",
+        )
         .execute
     )
     return [_serialize_permission(p) for p in result.get("permissions", []) or []]

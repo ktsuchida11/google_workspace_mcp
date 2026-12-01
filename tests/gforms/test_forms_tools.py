@@ -653,6 +653,12 @@ async def test_get_form_permissions_structured_drops_personal_fields():
         "allow_file_discovery": None,
     }
     assert result["permissions"][2]["view"] == "published"
+    mock_service.permissions().list.assert_called_with(
+        fileId="f1",
+        fields="permissions(id, type, role, domain, view, allowFileDiscovery)",
+        supportsAllDrives=True,
+        includePermissionsForView="published",
+    )
     assert "owner@example.com" not in repr(result)
     assert "Owner Name" not in repr(result)
 
