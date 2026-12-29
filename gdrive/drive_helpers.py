@@ -361,7 +361,12 @@ async def resolve_folder_id(
 ) -> str:
     """
     Resolve a folder ID that might be a shortcut and ensure the final target is a folder.
+
+    The "root" alias is returned as is: with the ``drive.file`` scope, ``files.get("root")``
+    fails with 404 although creating files under ``parents: ["root"]`` is allowed.
     """
+    if folder_id == "root":
+        return folder_id
     resolved_id, metadata = await resolve_drive_item(
         service,
         folder_id,
